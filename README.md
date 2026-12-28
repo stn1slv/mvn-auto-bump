@@ -51,22 +51,40 @@ This script runs automatically on each commit and bumps the patch version in `po
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run only if a pom.xml exists at repo root
-[[ -f "pom.xml" ]] || exit 0
-
-# Optional: do not bump if pom.xml is already staged
-if git diff --cached --name-only | grep -qx "pom.xml"; then
+# Only run when pom.xml exists at repo root
+if [ ! -f "pom.xml" ]; then
   exit 0
 fi
 
-# Patch version auto-increment using Maven Versions Plugin
+# Optional safety: do nothing if this commit already staged pom.xml changes.
+# Comment this block out if you truly want to bump on every single commit no matter what.
+if git diff --cached --name-only | grep -qx "pom.xml"; then
+  # If pom.xml is already staged, do not auto-bump to avoid surprising extra changes.
+  exit 0
+fi
+
+# Every tracked pom.xml: the root one and those of the modules
+POMS=':(glob)**/pom.xml'
+
+# The bump stages whole files, so edits that were left out of this commit would get into it.
+unstaged="$(git diff --name-only -- "$POMS")"
+if [ -n "$unstaged" ]; then
+  echo "pre-commit: version not bumped, these files have unstaged changes:" >&2
+  echo "$unstaged" | sed 's/^/  /' >&2
+  exit 0
+fi
+
+# Bump patch version without -SNAPSHOT
 mvn -q build-helper:parse-version versions:set \
   -DnewVersion=\${parsedVersion.majorVersion}.\${parsedVersion.minorVersion}.\${parsedVersion.nextIncrementalVersion} \
   -DgenerateBackupPoms=false
 mvn -q versions:commit
 
-# Stage updated pom.xml so it lands in this commit
-git add pom.xml
+# Stage every pom.xml that the bump changed. In a multi-module project this includes the modules.
+git add -u -- "$POMS"
+
+# Continue the commit
+exit 0
 ```
 
 ---
@@ -105,13 +123,15 @@ Use `version-hook.ps1` (run in PowerShell):
 
 1. **On commit**: When you run `git commit`, the `.githooks/pre-commit` script executes automatically.
 
-2. **Version check**: If `pom.xml` exists at the repo root and is not already staged:
+2. **Version check**: If `pom.xml` exists at the repo root, is not already staged, and no `pom.xml` in the repository has unstaged changes:
    - Maven increments the patch version using the Versions Plugin:
      ```bash
      mvn build-helper:parse-version versions:set \
        -DnewVersion=${parsedVersion.majorVersion}.${parsedVersion.minorVersion}.${parsedVersion.nextIncrementalVersion}
      ```
-   - The updated `pom.xml` is automatically staged for the commit.
+   - Every updated `pom.xml` is automatically staged for the commit. In a multi-module project this includes the `pom.xml` files of the modules.
+
+   If a `pom.xml` has unstaged changes, the hook prints their names and the commit continues without a new version. Otherwise these changes would get into the commit. To bump the version, stash or discard them and commit again.
 
 3. **Commit proceeds**: The commit completes with the updated version.
 
