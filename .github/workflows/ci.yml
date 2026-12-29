@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Build and test
+        run: mvn --batch-mode --no-transfer-progress verify
+
+      # Commits a small change with the hook enabled. The commit must hold a pom.xml
+      # with the next patch version.
+      - name: Test the version hook
+        run: |
+          version() { mvn --quiet help:evaluate -Dexpression=project.version -DforceStdout; }
+          before="$(version)"
+          expected="${before%.*}.$(( ${before##*.} + 1 ))"
+          git config user.name "CI"
+          git config user.email "ci@example.com"
+          ./version-hook.sh enable
+          echo >> README.md
+          git commit --quiet --message "test: bump the version" README.md
+          after="$(version)"
+          echo "before: $before, expected: $expected, after: $after"
+          test "$after" = "$expected"
+          git diff --quiet HEAD
+          git show --name-only --format= HEAD | grep -qx pom.xml
